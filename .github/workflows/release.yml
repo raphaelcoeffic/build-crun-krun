@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  schedule:
+    - cron: "17 0 * * *"
+  push:
+    branches: [main]
+    paths: [Dockerfile, build.sh, krun-disks.patch, "keys/**", .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash # with pipefail, unlike the default
+    env:
+      ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Look for new versions
+        id: versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./update-versions.py | tee changes
+          if [ -s changes ] || [ "$GITHUB_EVENT_NAME" != schedule ]; then
+            echo "build=true" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        id: build
+        if: steps.versions.outputs.build
+        run: |
+          if ! ./build.sh; then
+            echo "::error::The new versions don't build, trying only the new kernel"
+            echo "partly=true" >>"$GITHUB_OUTPUT"
+            git checkout Dockerfile
+            ./update-versions.py --kernel-only | tee changes
+            [ -s changes ] || exit 1
+            ./build.sh
+          fi
+
+      - name: Check that it starts
+        if: steps.versions.outputs.build
+        run: |
+          mkdir out && tar xzf crun-binary.tar.gz -C out
+          docker run --rm -v "$PWD/out:/k:ro" -e LD_LIBRARY_PATH=/k/lib debian:trixie-slim sh -c '
+            apt-get update -qq && apt-get install -y -qq libyajl2 libjson-c5 libseccomp2 libcap2 libcap-ng0 >/dev/null
+            /k/bin/krun --version && /k/bin/krun --version | grep -q LIBKRUN'
+
+      - name: Publish
+        if: steps.versions.outputs.build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v() { sed -n "s/^ARG $1=//p" Dockerfile; }
+          if ! git diff --quiet Dockerfile; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -q -m "chore: update $(sed 's/ .* / /' changes | paste -sd, | sed 's/,/, /g')" Dockerfile
+            git push -q origin HEAD:main
+          fi
+          gh release create "$(v KERNEL)-$GITHUB_RUN_NUMBER" crun-binary.tar.gz \
+            --target "$(git rev-parse HEAD)" \
+            --notes "Linux $(v KERNEL), libkrun $(v LIBKRUN), libkrunfw $(v LIBKRUNFW), crun $(v CRUN), for Debian 13 (x86_64)"
+
+      - name: Report versions that don't build
+        if: steps.build.outputs.partly
+        run: exit 1
