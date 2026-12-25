@@ -1,0 +1,66 @@
+--- a/src/libcrun/handlers/krun.c	2026-12-25 16:51:04
++++ b/src/libcrun/handlers/krun.c	2026-12-25 16:51:04
+@@ -506,6 +506,54 @@
+     }
+ 
+   return 0;
++}
++
++/* Attach disk images as virtio-blk devices (/dev/vda, /dev/vdb, ...).
++ *
++ * `krun.disks` is a comma-separated list of raw images or block devices, as
++ * seen from inside the container, each optionally followed by ":ro".  It is
++ * called after pivot_root, so only files that are visible to the container
++ * can be used.
++ */
++static void
++libkrun_add_disks (struct krun_config *kconf, void *handle, uint32_t ctx_id, libcrun_container_t *container)
++{
++  int32_t (*krun_add_disk3) (uint32_t ctx_id, const char *block_id, const char *disk_path,
++                             uint32_t disk_format, bool read_only, bool direct_io, uint32_t sync_mode);
++  cleanup_free char *disks = NULL;
++  const char *val;
++  char *path, *saveptr = NULL;
++  int n = 0;
++
++  (void) kconf;
++
++  val = find_annotation (container, "krun.disks");
++  if (val == NULL || val[0] == '\0')
++    return;
++
++  krun_add_disk3 = dlsym (handle, "krun_add_disk3");
++  if (krun_add_disk3 == NULL)
++    error (EXIT_FAILURE, 0, "krun.disks needs a libkrun with `krun_add_disk3`, built with BLK=1");
++
++  disks = xstrdup (val);
++  for (path = strtok_r (disks, ",", &saveptr); path; path = strtok_r (NULL, ",", &saveptr), n++)
++    {
++      char block_id[16];
++      size_t len = strlen (path);
++      bool read_only = false;
++      int32_t ret;
++
++      if (len > 3 && strcmp (path + len - 3, ":ro") == 0)
++        {
++          path[len - 3] = '\0';
++          read_only = true;
++        }
++
++      snprintf (block_id, sizeof (block_id), "disk%d", n);
++      ret = krun_add_disk3 (ctx_id, block_id, path, KRUN_DISK_FORMAT_RAW, read_only, true, KRUN_SYNC_FULL);
++      if (UNLIKELY (ret < 0))
++        error (EXIT_FAILURE, -ret, "could not add krun disk `%s`", path);
++    }
+ }
+ 
+ static int
+@@ -604,6 +652,8 @@
+       ret = krun_add_virtiofs2 (ctx_id, virtiofs_tag, "/", virtiofs_shm_size);
+       if (UNLIKELY (ret < 0))
+         error (EXIT_FAILURE, -ret, "could not add virtiofs root with tag `%s`", virtiofs_tag);
++
++      libkrun_add_disks (kconf, handle, ctx_id, container);
+     }
+ 
+   if (kconf->awsnitro)
