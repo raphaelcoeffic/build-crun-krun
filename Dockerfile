@@ -3,16 +3,28 @@
 ARG DEBIAN=trixie
 ARG LIBKRUN=1.19.8
 ARG LIBKRUNFW=5.6.5
+# Kernel from kernel.org to use instead of the older, patched one that belongs
+# to libkrunfw, e.g. 6.12.123. Without libkrun's patches there is no TSI, so
+# networking needs krun.use_passt=1. Leave empty for libkrunfw's own kernel.
+ARG KERNEL=
 ARG CRUN=1.32
 
 FROM debian:${DEBIAN}-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl build-essential
 
 FROM base AS libkrunfw
-ARG LIBKRUNFW
 RUN apt-get install -y --no-install-recommends git python3-pyelftools bc kmod cpio flex bison \
     libncurses-dev libelf-dev libssl-dev dwarves xz-utils rsync
+ARG LIBKRUNFW
 RUN mkdir /src && curl -fsSL https://github.com/libkrun/libkrunfw/archive/refs/tags/v${LIBKRUNFW}.tar.gz | tar xz -C /src --strip-components=1
+ARG KERNEL
+RUN if [ -n "$KERNEL" ]; then set -e; cd /tmp; \
+      url=https://cdn.kernel.org/pub/linux/kernel/v${KERNEL%%.*}.x; \
+      curl -fsSLO $url/linux-$KERNEL.tar.xz; \
+      curl -fsSL $url/sha256sums.asc | grep " linux-$KERNEL.tar.xz\$" | sha256sum -c -; \
+      dir=/src/$(sed -n "s/^KERNEL_VERSION = /linux-v${LIBKRUNFW}-/p" /src/Makefile); mkdir $dir; \
+      tar xJf linux-$KERNEL.tar.xz -C $dir --strip-components=1; rm linux-$KERNEL.tar.xz; \
+      cp /src/config-libkrunfw_$(uname -m) $dir/.config; make -C $dir olddefconfig; fi
 RUN make -C /src -j"$(nproc)" && make -C /src PREFIX=/usr/local DESTDIR=/dist install
 
 FROM rust:slim-${DEBIAN} AS libkrun

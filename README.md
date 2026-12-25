@@ -19,6 +19,18 @@ The versions are set at the top of the `Dockerfile` (Debian 13 by default) and
 the sources are downloaded during the build. They have to fit together: libkrun
 1.x needs libkrunfw 5.x. libkrun 2.x is not compatible with this setup.
 
+### Newer kernel
+
+libkrunfw's own kernel is often a few releases behind. To use the current one
+from [kernel.org](https://www.kernel.org) (same series, currently 6.12):
+
+```shell
+./build.sh --build-arg KERNEL=6.12.123
+```
+
+This kernel doesn't have libkrun's own patches, so there is no TSI: containers
+that need the network have to use `krun.use_passt=1`. `krun.disks` works.
+
 ## Install
 
 ```shell
