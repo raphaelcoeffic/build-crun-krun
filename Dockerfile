@@ -6,7 +6,7 @@ ARG LIBKRUNFW=5.6.5
 # Kernel from kernel.org to use instead of the older, patched one that belongs
 # to libkrunfw. Without libkrun's patches there is no TSI, so networking needs
 # krun.use_passt=1. Leave empty for libkrunfw's own kernel.
-ARG KERNEL=6.12.123
+ARG KERNEL=6.12.124
 ARG CRUN=1.32
 
 FROM debian:${DEBIAN}-slim AS base
